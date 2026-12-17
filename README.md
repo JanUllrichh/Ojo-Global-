@@ -89,7 +89,9 @@ Las claves también se pueden guardar desde Ajustes. Quedan en `data/settings.js
 
 ## Despliegue
 
-El `Dockerfile` vale en Render, Fly.io o cualquier sitio que ejecute un contenedor. Expón el puerto 8080 y pasa las claves como variables de entorno. No hace falta una base de datos.
+El `Dockerfile` vale en Render, Fly.io o cualquier sitio que ejecute un contenedor. El proceso escucha en `0.0.0.0` y en el puerto de `PORT` (8080 si no está definido). Pasa las claves como variables de entorno. No hace falta una base de datos.
+
+En Render, `render.yaml` define un servicio web Docker del plan gratuito. En el panel: New → Blueprint, conecta este repositorio y confirma. Render asigna `PORT` y comprueba `/api/health`. El servicio gratuito se duerme tras 15 minutos sin tráfico.
 
 En Fly:
 

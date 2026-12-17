@@ -1,0 +1,13 @@
+# Blueprint for Render's free Docker web service.
+# Dashboard: New → Blueprint, then select this repository.
+services:
+  - type: web
+    name: ojo-global
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    autoDeployTrigger: commit
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
