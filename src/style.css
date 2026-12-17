@@ -107,8 +107,8 @@ button { cursor: pointer; }
 .lg { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .sw { width: 12px; height: 12px; border-radius: 2px; display: block; }
 .sw.baja { background: #3ee0a0; }
-.sw.media { background: #ffb020; }
-.sw.alta { background: #ff4d6a; }
+.sw.media { background: #ffb820; }
+.sw.alta { background: #e830a8; }
 #legend p { margin: 6px 0 0; color: var(--muted); }
 
 #sheet {
@@ -158,7 +158,9 @@ dialog h2 { margin: 0 0 8px; font-size: 18px; }
 .pill.mnr { background: #3a3214; border-color: #f0c14a; color: #fff4cc; }
 .pill.bus { background: #2a2a2a; border-color: #ddd; }
 .pill.approx { border-style: dashed; }
-.heat-canvas { pointer-events: none; position: absolute; }
+.heat-canvas, .zone-fill, .zone-line { pointer-events: none; position: absolute; }
+.leaflet-zones-pane { mix-blend-mode: color; }
+.leaflet-container.zone-hot, .leaflet-container.zone-hot .leaflet-grab { cursor: pointer; }
 .leaflet-top, .leaflet-bottom { z-index: 450 !important; }
 .leaflet-top.leaflet-right { top: 74px; }
 .leaflet-bottom.leaflet-right { bottom: 42px; }
