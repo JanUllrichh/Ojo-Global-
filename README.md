@@ -110,7 +110,7 @@ fly deploy
 | Satélites | CelesTrak TLE (`GROUP` + `FORMAT=tle`) y satellite.js. Grupos `stations`, `starlink`, `military` | Mundial | No |
 | Cámaras | NYC DOT, TfL JamCam, Caltrans (hasta 3 distritos) | Nueva York, Londres, California | No |
 | ALPR, vigilancia, semáforos, stop, señales, radares de tráfico | OpenStreetMap vía Overpass | Mundial, con zoom mínimo | No |
-| Densidad | Esas cámaras de OSM más las oficiales | La vista, con zoom | No |
+| Densidad | Cámaras de OSM y oficiales, dentro de distritos comunitarios de Nueva York o condados de EE. UU. | La vista | No |
 | Etiqueta facial | OSM `surveillance:type=AFR` y `surveillance:facial_recognition` | Mundial, pocos puntos | No |
 | Imagen | NASA GIBS: VIIRS color, MODIS infrarrojo, GOES-East | Mundial; GOES es América | No |
 | Focos térmicos | NASA FIRMS VIIRS NOAA-20 | La vista | `NASA_FIRMS_MAP_KEY` |

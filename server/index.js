@@ -7,6 +7,7 @@ import { getAircraft, searchAircraft } from "./lib/aircraft.js";
 import { getCameras } from "./lib/cameras.js";
 import { getAir, geocode, getFirms, getGibs, getQuakes, getRadar, getWaze, nearbyScanners, reverseGeocode } from "./lib/feeds.js";
 import { getMta } from "./lib/mta.js";
+import { getDistricts } from "./lib/districts.js";
 import { getCrime, getIncidents } from "./lib/nyc.js";
 import { getOsm } from "./lib/osm.js";
 import { getSatellites } from "./lib/satellites.js";
@@ -73,6 +74,10 @@ app.get("/api/ships", asyncRoute(async (req, res) => {
 
 app.get("/api/cameras", asyncRoute(async (req, res) => {
   res.json(await getCameras(bboxOf(req), zoomOf(req.query.zoom)));
+}));
+
+app.get("/api/districts", asyncRoute(async (req, res) => {
+  res.json(await getDistricts(bboxOf(req), zoomOf(req.query.zoom)));
 }));
 
 app.get("/api/osm", asyncRoute(async (req, res) => {

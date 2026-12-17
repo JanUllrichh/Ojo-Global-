@@ -1,9 +1,18 @@
 import L from "leaflet";
+import { countPoints, densityBand, geometryAreaKm2 } from "../shared/geo.js";
 import { bandFor, bandLimits, binGrid, cellForZoom } from "../shared/grid.js";
 
 export type ShadeMode = "heat" | "grid" | "hex";
 export type ZoneBand = "baja" | "media" | "alta";
-export type ZonePick = { count: number; band: ZoneBand; lat: number; lon: number };
+export type ZonePick = { count: number; band: ZoneBand; name: string; state?: string };
+export type DistrictShape = {
+  id: string;
+  name: string;
+  kind: string;
+  state?: string;
+  bbox: [number, number, number, number];
+  geometry: { type: string; coordinates: number[][][] | number[][][][] };
+};
 type Palette = "watch" | "crime";
 
 const RGB: Record<Palette, Record<ZoneBand, [number, number, number]>> = {
@@ -15,16 +24,6 @@ const ZONE_RGB: Record<ZoneBand, [number, number, number]> = {
   baja: [62, 224, 160],
   media: [255, 184, 32],
   alta: [232, 48, 168],
-};
-
-type ZoneBin = {
-  key: string;
-  s: number;
-  w: number;
-  n: number;
-  e: number;
-  count: number;
-  band: ZoneBand;
 };
 
 export function legendStops(zoom: number) {
@@ -131,26 +130,42 @@ export class DensityOverlay extends L.Layer {
   }
 }
 
-/** Crisp surveillance zones: colored blocks, not a blurred heat blob. */
+type PaintedDistrict = DistrictShape & { count: number; band: ZoneBand; area: number };
+
+function polygonRings(geometry: DistrictShape["geometry"]): number[][][][] {
+  if (geometry.type === "Polygon") return [geometry.coordinates as number[][][]];
+  return geometry.coordinates as number[][][][];
+}
+
+function trace(ctx: CanvasRenderingContext2D, map: L.Map, geometry: DistrictShape["geometry"]) {
+  ctx.beginPath();
+  for (const poly of polygonRings(geometry)) {
+    for (const ring of poly) {
+      ring.forEach((coord, index) => {
+        const point = map.latLngToContainerPoint([coord[1], coord[0]]);
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.closePath();
+    }
+  }
+}
+
+/** Real district and county outlines, tinted by surveillance density. */
 export class ZoneOverlay extends L.Layer {
   private fill: HTMLCanvasElement | null = null;
   private lines: HTMLCanvasElement | null = null;
   private mapRef: L.Map | null = null;
-  private bins: ZoneBin[] = [];
+  private zones: PaintedDistrict[] = [];
   private selected: string | null = null;
   private pick: ((zone: ZonePick) => void) | null = null;
   private onView = () => this.redraw();
   private onClick = (event: L.LeafletMouseEvent) => {
-    const bin = this.zoneAt(event.latlng.lat, event.latlng.lng);
-    if (!bin || !this.pick) return;
-    this.selected = bin.key;
+    const zone = this.zoneAt(event.latlng.lat, event.latlng.lng);
+    if (!zone || !this.pick) return;
+    this.selected = zone.id;
     this.redraw();
-    this.pick({
-      count: bin.count,
-      band: bin.band,
-      lat: (bin.s + bin.n) / 2,
-      lon: (bin.w + bin.e) / 2,
-    });
+    this.pick({ count: zone.count, band: zone.band, name: zone.name, state: zone.state });
   };
   private onHover = (event: L.LeafletMouseEvent) => {
     const hit = this.zoneAt(event.latlng.lat, event.latlng.lng);
@@ -161,13 +176,17 @@ export class ZoneOverlay extends L.Layer {
     this.pick = fn;
   }
 
-  setData(points: { lat: number; lon: number }[], zoom: number) {
-    const cell = cellForZoom(zoom);
-    this.bins = binGrid(points, cell).map((bin) => ({
-      ...bin,
-      band: bandFor(bin.count, cell),
-    }));
-    if (this.selected && !this.bins.some((bin) => bin.key === this.selected)) this.selected = null;
+  setData(points: { lat: number; lon: number }[], districts: DistrictShape[]) {
+    const painted: PaintedDistrict[] = [];
+    for (const district of districts) {
+      const count = countPoints(points, district.geometry, district.bbox);
+      if (count <= 0) continue;
+      const area = geometryAreaKm2(district.geometry);
+      painted.push({ ...district, count, area, band: densityBand(count, area) });
+    }
+    painted.sort((a, b) => b.area - a.area);
+    this.zones = painted;
+    if (this.selected && !painted.some((zone) => zone.id === this.selected)) this.selected = null;
     this.redraw();
   }
 
@@ -211,12 +230,7 @@ export class ZoneOverlay extends L.Layer {
     return this;
   }
 
-  private zoneAt(lat: number, lon: number) {
-    const match = (lng: number) => this.bins.find((bin) => lat >= bin.s && lat < bin.n && lng >= bin.w && lng < bin.e);
-    return match(lon) || match(lon - 360) || match(lon + 360);
-  }
-
-  private redraw() {
+  redraw() {
     const map = this.mapRef;
     const fill = this.fill;
     const lines = this.lines;
@@ -237,21 +251,32 @@ export class ZoneOverlay extends L.Layer {
     lineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fillCtx.clearRect(0, 0, size.x, size.y);
     lineCtx.clearRect(0, 0, size.x, size.y);
-    const snap = (value: number) => Math.round(value * dpr) / dpr;
-    for (const bin of this.bins) {
-      const nw = map.latLngToContainerPoint([bin.n, bin.w]);
-      const se = map.latLngToContainerPoint([bin.s, bin.e]);
-      const x = snap(Math.min(nw.x, se.x));
-      const y = snap(Math.min(nw.y, se.y));
-      const w = Math.max(1, snap(Math.abs(se.x - nw.x)));
-      const h = Math.max(1, snap(Math.abs(se.y - nw.y)));
-      const [r, g, b] = ZONE_RGB[bin.band];
+    lineCtx.lineJoin = "round";
+    lineCtx.lineCap = "round";
+    for (const zone of this.zones) {
+      const [r, g, b] = ZONE_RGB[zone.band];
+      trace(fillCtx, map, zone.geometry);
       fillCtx.fillStyle = `rgba(${r},${g},${b},0.92)`;
-      fillCtx.fillRect(x, y, w, h);
-      const selected = bin.key === this.selected;
-      lineCtx.strokeStyle = selected ? "rgba(255,255,255,0.95)" : `rgba(${r},${g},${b},0.95)`;
-      lineCtx.lineWidth = selected ? 2 : 1;
-      lineCtx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+      fillCtx.fill("evenodd");
+      const selected = zone.id === this.selected;
+      trace(lineCtx, map, zone.geometry);
+      lineCtx.strokeStyle = selected ? "rgba(255,255,255,0.95)" : `rgba(${r},${g},${b},0.9)`;
+      lineCtx.lineWidth = selected ? 2.5 : 1.25;
+      lineCtx.stroke();
     }
+  }
+
+  private zoneAt(lat: number, lon: number) {
+    const match = (lng: number) => {
+      let found: PaintedDistrict | null = null;
+      for (const zone of this.zones) {
+        const [s, w, n, e] = zone.bbox;
+        if (lat < s || lat > n || lng < w || lng > e) continue;
+        if (!countPoints([{ lat, lon: lng }], zone.geometry, zone.bbox)) continue;
+        if (!found || zone.area < found.area) found = zone;
+      }
+      return found;
+    };
+    return match(lon) || match(lon - 360) || match(lon + 360);
   }
 }

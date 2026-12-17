@@ -22,7 +22,8 @@ import {
   type Ship,
   type Transit,
 } from "./api.js";
-import { DensityOverlay, ZoneOverlay, legendStops } from "./heat.js";
+import { DENSITY_PER_KM } from "../shared/geo.js";
+import { DensityOverlay, ZoneOverlay, legendStops, type DistrictShape } from "./heat.js";
 
 const LAYER_IDS = [
   "aircraft", "ships", "satellites", "cameras", "alpr", "face", "density", "radars",
@@ -46,7 +47,7 @@ const CATALOG: { title: string; note?: string; layers: { id: LayerId; label: str
       { id: "cameras", label: "Cámaras de tráfico", hint: "Nueva York, Londres, California" },
       { id: "alpr", label: "Lectores de matrículas", hint: "Solo la ubicación en OSM" },
       { id: "face", label: "Etiqueta facial en OSM", hint: "Infraestructura, no identifica personas" },
-      { id: "density", label: "Densidad de vigilancia", hint: "Zonas de color según la densidad" },
+      { id: "density", label: "Densidad de vigilancia", hint: "Distritos y condados según la densidad" },
       { id: "radars", label: "Radares de tráfico", hint: "Velocidad y semáforo en OSM" },
     ],
   },
@@ -240,11 +241,12 @@ density.setOnPick((zone) => {
   const level = zone.band === "baja" ? "Baja" : zone.band === "media" ? "Media" : "Alta";
   staticPin("density", {
     kicker: "Densidad de vigilancia",
-    title: `Densidad ${level.toLowerCase()}`,
-    note: "Cámaras públicas de esta zona.",
+    title: zone.name,
+    note: "Cámaras públicas dentro de este límite.",
     rows: [
       { label: "Cámaras", value: zone.count.toLocaleString("es-ES") },
       { label: "Nivel", value: level },
+      ...(zone.state ? [{ label: "Estado", value: zone.state }] : []),
     ],
   });
 });
@@ -684,18 +686,25 @@ function paintLegend() {
     return;
   }
   legend.hidden = false;
-  const stops = legendStops(map.getZoom());
   legend.replaceChildren(el("strong", "", watch ? "Vigilancia" : "NYPD"));
-  for (const [band, label] of [
-    ["baja", `Baja ≤ ${stops.baja}`],
-    ["media", `Media ≤ ${stops.media}`],
-    ["alta", "Alta"],
-  ] as const) {
+  const stops = legendStops(map.getZoom());
+  const rows = watch
+    ? ([
+        ["baja", `Baja ≤ ${DENSITY_PER_KM.baja}/km²`],
+        ["media", `Media ≤ ${DENSITY_PER_KM.media}/km²`],
+        ["alta", "Alta"],
+      ] as const)
+    : ([
+        ["baja", `Baja ≤ ${stops.baja}`],
+        ["media", `Media ≤ ${stops.media}`],
+        ["alta", "Alta"],
+      ] as const);
+  for (const [band, label] of rows) {
     const row = el("div", "lg");
     row.append(el("i", `sw ${band}`), document.createTextNode(label));
     legend.append(row);
   }
-  if (watch) legend.append(el("p", "", "Toca una zona para ver las cámaras y el nivel."));
+  if (watch) legend.append(el("p", "", "Toca un distrito o condado para ver su nombre."));
 }
 function applyGibs() {
   const chosen = gibsCatalog.find((layer) => layer.id === state.gibsId) || gibsCatalog[0];
@@ -849,16 +858,18 @@ const loaders: Record<LayerId, (token: number) => Promise<void>> = {
   async density(token) {
     const zoom = map.getZoom();
     const box = bboxQuery();
-    const [surv, cams, speed] = await Promise.all([
+    const [surv, cams, speed, districts] = await Promise.all([
       apiGet<{ points: OsmPoint[]; message: string }>(`/api/osm?kind=surveillance&bbox=${box}&zoom=${zoom}`).catch(() => ({ points: [], message: "OSM no respondió." })),
       apiGet<{ cameras: Camera[]; message: string }>(`/api/cameras?bbox=${box}&zoom=${zoom}`).catch(() => ({ cameras: [], message: "" })),
       apiGet<{ points: OsmPoint[]; message: string }>(`/api/osm?kind=speed&bbox=${box}&zoom=${zoom}`).catch(() => ({ points: [], message: "" })),
+      apiGet<{ features: DistrictShape[]; message: string }>(`/api/districts?bbox=${box}&zoom=${zoom}`).catch(() => ({ features: [], message: "No se pudieron cargar los distritos." })),
     ]);
     if (!alive("density", token)) return;
     densityPoints = [...surv.points, ...cams.cameras, ...speed.points].map((point) => ({ lat: point.lat, lon: point.lon }));
-    density.setData(densityPoints, zoom);
+    density.setData(densityPoints, districts.features || []);
     setCount("density", String(densityPoints.length));
-    note("density", densityPoints.length ? "" : surv.message || cams.message || "Acerca el mapa para calcular la densidad.");
+    const empty = densityPoints.length ? "" : surv.message || cams.message || "Acerca el mapa para calcular la densidad.";
+    note("density", districts.message || empty);
     paintLegend();
   },
   async radars(token) {
@@ -1155,7 +1166,7 @@ function clearLayer(id: LayerId) {
   }
   if (id === "density") {
     densityPoints = [];
-    density.setData([], map.getZoom());
+    density.setData([], []);
   }
   if (id === "nypd") {
     crimePoints = [];
@@ -1488,7 +1499,7 @@ function onMove() {
   paintCoords(true);
   if (state.layers.ships) sendAis();
   if (state.layers.quakes) drawQuakes();
-  if (state.layers.density) density.setData(densityPoints, map.getZoom());
+  if (state.layers.density) density.redraw();
   if (state.layers.nypd && state.crimeMode === "heat") crimeHeat.setData(crimePoints, "heat", map.getZoom());
   paintLegend();
   for (const id of VIEW_LAYERS) if (state.layers[id]) void refresh(id, "view");

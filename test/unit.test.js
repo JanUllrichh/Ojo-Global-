@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { bboxArea, clipArea, haversineKm, splitBounds } from "../shared/bbox.js";
+import { densityBand, pointInGeometry } from "../shared/geo.js";
 import { bandFor, binGrid } from "../shared/grid.js";
+import { geometryFromMembers, getDistricts } from "../server/lib/districts.js";
 import { normalizeAdsb, normalizeOpenSky } from "../server/lib/aircraft.js";
 import { parseAisMessage } from "../server/lib/aisstream.js";
 import { nearbyScanners, parseFirms, parseWaze } from "../server/lib/feeds.js";
@@ -186,4 +189,44 @@ test("lee CSV de FIRMS y un error SIRI sin inventar buses", () => {
       }),
     (error) => error instanceof Error && error.message.includes("bad key"),
   );
+});
+
+test("un punto cae en el polígono y no en el hueco", () => {
+  const geometry = {
+    type: "Polygon",
+    coordinates: [
+      [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]],
+      [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]],
+    ],
+  };
+  assert.equal(pointInGeometry(3, 3, geometry), true);
+  assert.equal(pointInGeometry(1.5, 1.5, geometry), false);
+  assert.equal(pointInGeometry(5, 5, geometry), false);
+  assert.equal(densityBand(1, 1), "baja");
+  assert.equal(densityBand(12, 1), "media");
+  assert.equal(densityBand(40, 1), "alta");
+});
+
+test("Times Square es el Community District 5 y el Hudson no se pinta", async () => {
+  const nyc = JSON.parse(readFileSync(new URL("../shared/districts/nyc.json", import.meta.url), "utf8"));
+  const cd5 = nyc.features.find((feature) => feature.id === "cd-105");
+  assert.equal(cd5.name, "Manhattan - Community District 5");
+  assert.equal(pointInGeometry(-73.9855, 40.758, cd5.geometry), true);
+  assert.equal(nyc.features.some((feature) => pointInGeometry(-74.018, 40.7, feature.geometry)), false);
+
+  const close = await getDistricts([{ s: 40.55, w: -74.15, n: 40.85, e: -73.85 }], 11);
+  assert.ok(close.features.some((feature) => feature.name === "Manhattan - Community District 5"));
+  assert.ok(close.features.some((feature) => feature.name === "Hudson County"));
+  assert.equal(close.features.some((feature) => feature.id === "36081"), false);
+
+  const wide = await getDistricts([{ s: 40.5, w: -74.3, n: 40.9, e: -73.7 }], 8);
+  assert.ok(wide.features.some((feature) => feature.name === "Queens County"));
+  assert.equal(wide.features.some((feature) => feature.id === "cd-105"), false);
+
+  const square = geometryFromMembers([
+    { role: "outer", geometry: [{ lon: 0, lat: 0 }, { lon: 1, lat: 0 }] },
+    { role: "outer", geometry: [{ lon: 1, lat: 0 }, { lon: 1, lat: 1 }, { lon: 0, lat: 1 }, { lon: 0, lat: 0 }] },
+  ]);
+  assert.equal(square.type, "Polygon");
+  assert.equal(pointInGeometry(0.5, 0.5, square), true);
 });
